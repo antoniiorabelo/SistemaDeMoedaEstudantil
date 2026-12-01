@@ -299,8 +299,8 @@ class OperacoesTests(TestCase):
 
     def test_email_com_falha_fica_registrado_para_reenvio(self):
         creditar_semestre('2026.2')
-        with patch('cadastros.services.send_mail', side_effect=OSError('servidor indisponível')):
-            with patch('cadastros.services.logger.exception'):
+        with patch('cadastros.notificacoes.send_mail', side_effect=OSError('servidor indisponível')):
+            with patch('cadastros.notificacoes.logger.exception'):
                 with self.captureOnCommitCallbacks(execute=True):
                     distribuir_moedas(self.professor, self.aluno, 10, 'Participação')
         aviso = NotificacaoEmail.objects.get()
