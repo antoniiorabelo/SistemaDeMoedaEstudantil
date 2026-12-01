@@ -8,7 +8,7 @@ from django.utils import timezone
 import re
 import logging
 
-from .models import (Aluno, ContaMoeda, CreditoSemestral, DistribuicaoMoedas,
+from .models import (ContaMoeda, CreditoSemestral, DistribuicaoMoedas,
                      NotificacaoEmail, Professor, Resgate, UsuarioSistema, Vantagem)
 
 logger = logging.getLogger(__name__)
@@ -53,10 +53,7 @@ def salvar_cadastro(form):
         user = usuario.user
     else:
         user = get_user_model()()
-        tipo = (UsuarioSistema.Tipo.ALUNO if isinstance(registro, Aluno) else
-                UsuarioSistema.Tipo.PROFESSOR if isinstance(registro, Professor) else
-                UsuarioSistema.Tipo.EMPRESA)
-        usuario = UsuarioSistema(tipo=tipo)
+        usuario = UsuarioSistema(tipo=registro.TIPO_USUARIO)
     user.username = data['username']
     user.email = data['email']
     if data.get('senha'):
@@ -70,9 +67,7 @@ def salvar_cadastro(form):
     registro.usuario = usuario
     registro.full_clean()
     registro.save()
-    if isinstance(registro, (Aluno, Professor)):
-        titular = 'aluno' if isinstance(registro, Aluno) else 'professor'
-        ContaMoeda.objects.get_or_create(**{titular: registro})
+    registro.abrir_conta()
     return registro
 
 

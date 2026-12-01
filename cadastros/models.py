@@ -47,8 +47,29 @@ class UsuarioSistema(models.Model):
     def __str__(self):
         return self.nome
 
+    @property
+    def perfil(self):
+        return getattr(self, self.tipo, None)
 
-class Aluno(models.Model):
+
+class Perfil:
+    TIPO_USUARIO = None
+    SOMENTE_ADMIN = False
+    CAMPOS_BUSCA = ('usuario__nome', 'usuario__email', 'usuario__user__username')
+    RELACIONADOS = ('usuario__user',)
+
+    def abrir_conta(self):
+        """Perfis sem carteira de moedas não fazem nada."""
+
+    def __str__(self):
+        return self.usuario.nome
+
+
+class Aluno(Perfil, models.Model):
+    TIPO_USUARIO = UsuarioSistema.Tipo.ALUNO
+    CAMPOS_BUSCA = Perfil.CAMPOS_BUSCA + ('cpf', 'instituicao__nome', 'curso')
+    RELACIONADOS = Perfil.RELACIONADOS + ('instituicao', 'conta')
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     usuario = models.OneToOneField(UsuarioSistema, on_delete=models.CASCADE, related_name='aluno')
     cpf = models.CharField('CPF', max_length=11, unique=True, validators=[validar_cpf])
@@ -60,11 +81,13 @@ class Aluno(models.Model):
     class Meta:
         ordering = ['usuario__nome', 'id']
 
-    def __str__(self):
-        return self.usuario.nome
+    def abrir_conta(self):
+        ContaMoeda.objects.get_or_create(aluno=self)
 
 
-class EmpresaParceira(models.Model):
+class EmpresaParceira(Perfil, models.Model):
+    TIPO_USUARIO = UsuarioSistema.Tipo.EMPRESA
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     usuario = models.OneToOneField(UsuarioSistema, on_delete=models.CASCADE, related_name='empresa')
 
@@ -73,11 +96,13 @@ class EmpresaParceira(models.Model):
         verbose_name = 'empresa parceira'
         verbose_name_plural = 'empresas parceiras'
 
-    def __str__(self):
-        return self.usuario.nome
 
+class Professor(Perfil, models.Model):
+    TIPO_USUARIO = UsuarioSistema.Tipo.PROFESSOR
+    SOMENTE_ADMIN = True
+    CAMPOS_BUSCA = Perfil.CAMPOS_BUSCA + ('cpf', 'instituicao__nome', 'departamento')
+    RELACIONADOS = Perfil.RELACIONADOS + ('instituicao', 'conta')
 
-class Professor(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     usuario = models.OneToOneField(UsuarioSistema, on_delete=models.CASCADE, related_name='professor')
     cpf = models.CharField('CPF', max_length=11, unique=True, validators=[validar_cpf])
@@ -88,8 +113,8 @@ class Professor(models.Model):
         ordering = ['usuario__nome']
         verbose_name_plural = 'professores'
 
-    def __str__(self):
-        return self.usuario.nome
+    def abrir_conta(self):
+        ContaMoeda.objects.get_or_create(professor=self)
 
 
 class ContaMoeda(models.Model):
