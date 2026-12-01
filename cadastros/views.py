@@ -21,17 +21,21 @@ CONFIG = {
 }
 
 
+ROTA_DO_MODELO = {config['model']: tipo for tipo, config in CONFIG.items()}
+
+
 def contexto(tipo):
     return dict(CONFIG[tipo], tipo=tipo)
 
 
 def registros(tipo):
-    query = CONFIG[tipo]['model'].objects.select_related('usuario__user')
-    if tipo == 'alunos':
-        query = query.select_related('instituicao', 'conta')
-    elif tipo == 'professores':
-        query = query.select_related('instituicao', 'conta')
-    return query
+    model = CONFIG[tipo]['model']
+    return model.objects.select_related(*model.RELACIONADOS)
+
+
+def exigir_admin_se_restrito(request, tipo):
+    if CONFIG[tipo]['model'].SOMENTE_ADMIN and not request.user.is_staff:
+        raise PermissionDenied(f'A manutenção de {CONFIG[tipo]["plural"].lower()} é restrita à administração.')
 
 
 def verificar_acesso(request, registro):
@@ -40,18 +44,11 @@ def verificar_acesso(request, registro):
 
 
 def inicio(request):
-    cadastro = None
     if request.user.is_authenticated and not request.user.is_staff:
-        cadastro = Aluno.objects.filter(usuario__user=request.user).first()
-        tipo = 'alunos'
-        if cadastro is None:
-            cadastro = EmpresaParceira.objects.filter(usuario__user=request.user).first()
-            tipo = 'empresas'
-        if cadastro is None:
-            cadastro = Professor.objects.filter(usuario__user=request.user).first()
-            tipo = 'professores'
-        if cadastro:
-            return redirect('detalhe', tipo=tipo, pk=cadastro.pk)
+        usuario = getattr(request.user, 'cadastro', None)
+        perfil = usuario.perfil if usuario else None
+        if perfil:
+            return redirect('detalhe', tipo=ROTA_DO_MODELO[type(perfil)], pk=perfil.pk)
     return render(request, 'cadastros/inicio.html', {
         'total_alunos': Aluno.objects.count() if request.user.is_staff else None,
         'total_empresas': EmpresaParceira.objects.count() if request.user.is_staff else None,
@@ -66,13 +63,9 @@ def lista(request, tipo):
     query = registros(tipo)
     busca = request.GET.get('q', '').strip()
     if busca:
-        filtro = Q(usuario__nome__icontains=busca) | Q(usuario__email__icontains=busca) | Q(usuario__user__username__icontains=busca)
-        if tipo in ('alunos', 'professores'):
-            filtro |= Q(cpf__icontains=busca) | Q(instituicao__nome__icontains=busca)
-        if tipo == 'alunos':
-            filtro |= Q(curso__icontains=busca)
-        elif tipo == 'professores':
-            filtro |= Q(departamento__icontains=busca)
+        filtro = Q()
+        for campo in query.model.CAMPOS_BUSCA:
+            filtro |= Q(**{f'{campo}__icontains': busca})
         query = query.filter(filtro)
     pagina = Paginator(query, 10).get_page(request.GET.get('page'))
     return render(request, 'cadastros/lista.html', {**contexto(tipo), 'pagina': pagina, 'busca': busca})
@@ -87,8 +80,7 @@ def detalhe(request, tipo, pk):
 
 @require_http_methods(['GET', 'POST'])
 def criar(request, tipo):
-    if tipo == 'professores' and not request.user.is_staff:
-        raise PermissionDenied('O pré-cadastro de professores é restrito à administração.')
+    exigir_admin_se_restrito(request, tipo)
     if request.user.is_authenticated and not request.user.is_staff:
         raise PermissionDenied('Você já possui um cadastro. Edite seu perfil.')
     return formulario(request, tipo)
@@ -97,8 +89,7 @@ def criar(request, tipo):
 @login_required
 @require_http_methods(['GET', 'POST'])
 def editar(request, tipo, pk):
-    if tipo == 'professores' and not request.user.is_staff:
-        raise PermissionDenied('A edição de professores é restrita à administração.')
+    exigir_admin_se_restrito(request, tipo)
     registro = get_object_or_404(registros(tipo), pk=pk)
     verificar_acesso(request, registro)
     return formulario(request, tipo, registro)
@@ -125,8 +116,7 @@ def formulario(request, tipo, registro=None):
 @login_required
 @require_http_methods(['GET', 'POST'])
 def excluir(request, tipo, pk):
-    if tipo == 'professores' and not request.user.is_staff:
-        raise PermissionDenied('A exclusão de professores é restrita à administração.')
+    exigir_admin_se_restrito(request, tipo)
     registro = get_object_or_404(registros(tipo), pk=pk)
     verificar_acesso(request, registro)
     if request.method == 'POST':

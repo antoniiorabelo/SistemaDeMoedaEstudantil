@@ -114,7 +114,7 @@ class CadastroTests(TestCase):
     def test_transacao_desfaz_user_e_perfil_se_conta_falhar(self):
         form = AlunoForm(data=self.dados())
         self.assertTrue(form.is_valid(), form.errors)
-        with patch('cadastros.services.ContaMoeda.objects.get_or_create', side_effect=IntegrityError):
+        with patch('cadastros.models.ContaMoeda.objects.get_or_create', side_effect=IntegrityError):
             with self.assertRaises(IntegrityError):
                 salvar_cadastro(form)
         self.assertFalse(Aluno.objects.exists())
@@ -235,6 +235,28 @@ class OperacoesTests(TestCase):
         novo = Professor.objects.get(usuario__user__username='novo')
         self.assertEqual(novo.conta.saldo, 0)
         self.assertEqual(novo.instituicao, self.instituicao)
+
+    def test_inicio_redireciona_cada_perfil_ao_proprio_cadastro(self):
+        for user, tipo, registro in ((self.aluno_user, 'alunos', self.aluno),
+                                     (self.prof_user, 'professores', self.professor),
+                                     (self.empresa_user, 'empresas', self.empresa)):
+            with self.subTest(tipo=tipo):
+                self.client.force_login(user)
+                self.assertRedirects(self.client.get(reverse('inicio')), reverse('detalhe', args=[tipo, registro.pk]))
+
+    def test_busca_usa_campos_de_cada_perfil(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('lista', args=['professores']), {'q': 'Computação'}), 'Professor')
+        self.assertContains(self.client.get(reverse('lista', args=['alunos']), {'q': 'Engenharia'}), 'Outra')
+        self.assertNotContains(self.client.get(reverse('lista', args=['alunos']), {'q': 'Engenharia'}), self.aluno.cpf)
+
+    def test_somente_perfis_com_carteira_abrem_conta(self):
+        contas = ContaMoeda.objects.count()
+        self.empresa.abrir_conta()
+        self.aluno.abrir_conta() 
+        self.assertEqual(ContaMoeda.objects.count(), contas)
+        self.assertTrue(Professor.SOMENTE_ADMIN)
+        self.assertFalse(Aluno.SOMENTE_ADMIN or EmpresaParceira.SOMENTE_ADMIN)
 
     def test_credito_semestral_acumula_e_nao_duplica(self):
         self.assertEqual(creditar_semestre('2026.2'), 1)
