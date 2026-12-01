@@ -2,6 +2,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core import mail
 from django.db import IntegrityError, transaction
@@ -243,6 +244,20 @@ class OperacoesTests(TestCase):
         self.professor.conta.refresh_from_db()
         self.assertEqual(self.professor.conta.saldo, 2000)
         self.assertEqual(CreditoSemestral.objects.count(), 2)
+
+    def test_conta_moeda_credita_e_debita_somente_com_saldo(self):
+        conta = self.aluno.conta
+        conta.creditar(50)
+        self.assertEqual(conta.saldo, 50)
+        conta.debitar(20)
+        self.assertEqual(conta.saldo, 30)
+        with self.assertRaises(SaldoInsuficiente):
+            conta.debitar(31)
+        conta.refresh_from_db()
+        self.assertEqual(conta.saldo, 30)
+        for operacao in (conta.creditar, conta.debitar):
+            with self.assertRaises(ValidationError):
+                operacao(0)
 
     def test_distribuicao_atomica_e_email_apos_commit(self):
         creditar_semestre('2026.2')
