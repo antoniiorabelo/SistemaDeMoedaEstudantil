@@ -10,12 +10,9 @@ import logging
 
 from .models import (Aluno, ContaMoeda, CreditoSemestral, DistribuicaoMoedas,
                      NotificacaoEmail, Professor, Resgate, UsuarioSistema, Vantagem)
+from .models import SaldoInsuficiente
 
 logger = logging.getLogger(__name__)
-
-
-class SaldoInsuficiente(ValidationError):
-    pass
 
 
 def enviar_notificacao(notificacao_id):
@@ -88,10 +85,10 @@ def creditar_semestre(semestre):
     if not re.fullmatch(r'\d{4}\.[12]', semestre):
         raise ValidationError('Use o semestre no formato AAAA.1 ou AAAA.2.')
     quantidade = 0
-    for professor in Professor.objects.filter(usuario__user__is_active=True):
-        _, criado = CreditoSemestral.objects.get_or_create(professor=professor, semestre=semestre)
+    for professor in Professor.objects.filter(usuario__user__is_active=True).select_related('conta'):
+        credito, criado = CreditoSemestral.objects.get_or_create(professor=professor, semestre=semestre)
         if criado:
-            ContaMoeda.objects.filter(professor=professor).update(saldo=F('saldo') + 1000)
+            professor.conta.creditar(credito.quantidade)
             quantidade += 1
     return quantidade
 
@@ -102,10 +99,8 @@ def distribuir_moedas(professor, aluno, quantidade, motivo):
         raise ValidationError('Informe uma quantidade positiva e um motivo.')
     if not professor.usuario.user.is_active:
         raise ValidationError('Professor inativo.')
-    debitado = ContaMoeda.objects.filter(professor=professor, saldo__gte=quantidade).update(saldo=F('saldo') - quantidade)
-    if not debitado:
-        raise SaldoInsuficiente('Saldo insuficiente para distribuir moedas.')
-    ContaMoeda.objects.filter(aluno=aluno).update(saldo=F('saldo') + quantidade)
+    professor.conta.debitar(quantidade)
+    aluno.conta.creditar(quantidade)
     distribuicao = DistribuicaoMoedas.objects.create(
         professor=professor, aluno=aluno, quantidade=quantidade, motivo=motivo.strip())
     _agendar_notificacao(
@@ -121,9 +116,7 @@ def resgatar_vantagem(aluno, vantagem):
     if not vantagem.ativa:
         raise ValidationError('Esta vantagem não está disponível.')
     custo = vantagem.custo_moedas
-    debitado = ContaMoeda.objects.filter(aluno=aluno, saldo__gte=custo).update(saldo=F('saldo') - custo)
-    if not debitado:
-        raise SaldoInsuficiente('Saldo insuficiente para o resgate.')
+    aluno.conta.debitar(custo)
     resgate = Resgate.objects.create(aluno=aluno, vantagem=vantagem, custo_registrado=custo)
     mensagem = f'Cupom {resgate.codigo_cupom} para {vantagem.descricao}. Custo: {custo} moedas.'
     for destinatario in (aluno.usuario.email, vantagem.empresa.usuario.email):

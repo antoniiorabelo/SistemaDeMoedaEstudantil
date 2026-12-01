@@ -1,11 +1,17 @@
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F
 from django.db.models.functions import Lower
 from django.core.validators import MinValueValidator
 
 from .validators import validar_cpf, validar_rg
+
+
+class SaldoInsuficiente(ValidationError):
+    pass
 
 
 def gerar_codigo_cupom():
@@ -112,11 +118,27 @@ class ContaMoeda(models.Model):
     def __str__(self):
         return f'{self.aluno or self.professor}: {self.saldo} moedas'
 
+    def creditar(self, valor):
+        if valor <= 0:
+            raise ValidationError('O crédito deve ser positivo.')
+        ContaMoeda.objects.filter(pk=self.pk).update(saldo=F('saldo') + valor)
+        self.refresh_from_db(fields=['saldo'])
+
+    def debitar(self, valor):
+        if valor <= 0:
+            raise ValidationError('O débito deve ser positivo.')
+        debitado = ContaMoeda.objects.filter(pk=self.pk, saldo__gte=valor).update(saldo=F('saldo') - valor)
+        if not debitado:
+            raise SaldoInsuficiente('Saldo insuficiente para esta operação.')
+        self.refresh_from_db(fields=['saldo'])
+
 
 class CreditoSemestral(models.Model):
+    QUANTIDADE = 1000
+
     professor = models.ForeignKey(Professor, on_delete=models.PROTECT, related_name='creditos')
     semestre = models.CharField(max_length=6)
-    quantidade = models.PositiveIntegerField(default=1000, editable=False)
+    quantidade = models.PositiveIntegerField(default=QUANTIDADE, editable=False)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
