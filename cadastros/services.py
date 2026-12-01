@@ -1,46 +1,16 @@
 from django.contrib.auth import get_user_model
-from django.core.mail import send_mail
 from django.core.exceptions import ValidationError
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F
-from django.utils import timezone
 import re
-import logging
 
 from .models import (Aluno, ContaMoeda, CreditoSemestral, DistribuicaoMoedas,
-                     NotificacaoEmail, Professor, Resgate, UsuarioSistema, Vantagem)
-
-logger = logging.getLogger(__name__)
+                     Professor, Resgate, UsuarioSistema, Vantagem)
+from .notificacoes import notificar_distribuicao, notificar_resgate
 
 
 class SaldoInsuficiente(ValidationError):
     pass
-
-
-def enviar_notificacao(notificacao_id):
-    """Envia uma notificação persistida; falhas ficam disponíveis para nova tentativa."""
-    aviso = NotificacaoEmail.objects.get(pk=notificacao_id)
-    if aviso.status == NotificacaoEmail.Status.ENVIADA:
-        return
-    try:
-        enviados = send_mail(aviso.assunto, aviso.corpo, settings.DEFAULT_FROM_EMAIL, [aviso.destinatario], fail_silently=False)
-        if enviados != 1:
-            raise RuntimeError('O backend de e-mail não confirmou o envio.')
-    except Exception as error:
-        logger.exception('Falha no envio da notificação %s', aviso.pk)
-        NotificacaoEmail.objects.filter(pk=aviso.pk).update(
-            status=NotificacaoEmail.Status.ERRO, tentativas=F('tentativas') + 1, ultimo_erro=str(error)[:1000])
-    else:
-        NotificacaoEmail.objects.filter(pk=aviso.pk).update(
-            status=NotificacaoEmail.Status.ENVIADA, tentativas=F('tentativas') + 1,
-            ultimo_erro='', enviado_em=timezone.now())
-
-
-def _agendar_notificacao(destinatario, assunto, corpo, **origem):
-    aviso = NotificacaoEmail.objects.create(
-        destinatario=destinatario, assunto=assunto, corpo=corpo, **origem)
-    transaction.on_commit(lambda: enviar_notificacao(aviso.pk), robust=True)
 
 
 @transaction.atomic
@@ -108,10 +78,7 @@ def distribuir_moedas(professor, aluno, quantidade, motivo):
     ContaMoeda.objects.filter(aluno=aluno).update(saldo=F('saldo') + quantidade)
     distribuicao = DistribuicaoMoedas.objects.create(
         professor=professor, aluno=aluno, quantidade=quantidade, motivo=motivo.strip())
-    _agendar_notificacao(
-        aluno.usuario.email, 'Você recebeu moedas estudantis',
-        f'{professor.usuario.nome} enviou {quantidade} moedas para você. Motivo: {motivo.strip()}',
-        distribuicao=distribuicao)
+    notificar_distribuicao(distribuicao)
     return distribuicao
 
 
@@ -125,7 +92,5 @@ def resgatar_vantagem(aluno, vantagem):
     if not debitado:
         raise SaldoInsuficiente('Saldo insuficiente para o resgate.')
     resgate = Resgate.objects.create(aluno=aluno, vantagem=vantagem, custo_registrado=custo)
-    mensagem = f'Cupom {resgate.codigo_cupom} para {vantagem.descricao}. Custo: {custo} moedas.'
-    for destinatario in (aluno.usuario.email, vantagem.empresa.usuario.email):
-        _agendar_notificacao(destinatario, 'Cupom de vantagem estudantil', mensagem, resgate=resgate)
+    notificar_resgate(resgate)
     return resgate
